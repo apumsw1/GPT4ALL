@@ -1,0 +1,6 @@
+{
+  "name": "GPT4All",
+  "description": "AI Chat and Assistant application powered by Gemini and Firebase AI Logic",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
