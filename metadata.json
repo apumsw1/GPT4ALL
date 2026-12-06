@@ -1,6 +1,6 @@
 {
   "name": "GPT4All",
-  "description": "AI Chat and Assistant application powered by Gemini and Firebase AI Logic",
+  "description": "Offline local GGUF AI assistant powered by the upstream GPT4All native inference engine",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

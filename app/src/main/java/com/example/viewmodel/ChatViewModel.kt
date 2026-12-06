@@ -1,10 +1,30 @@
 package com.example.viewmodel
 
-import androidx.lifecycle.ViewModel
+import android.app.ActivityManager
+import android.app.Application
+import android.content.Context
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.chat.ChatPromptFormatter
+import com.example.model.DeviceMemoryInfo
+import com.example.model.EngineStatus
+import com.example.model.GgufModelManager
+import com.example.model.ImportedModel
+import com.example.nativebridge.GenerationConfig
+import com.example.nativebridge.Gpt4AllLocalEngine
+import com.example.nativebridge.LocalLlmEngine
+import com.example.nativebridge.NativeModelInspection
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import java.util.UUID
+
+private const val TAG = "ChatViewModel"
 
 enum class MessageSender {
     USER, MODEL
@@ -19,67 +39,396 @@ data class ChatMessage(
 
 sealed interface ChatUiState {
     data object Idle : ChatUiState
-    data object Loading : ChatUiState
     data class Streaming(val partialText: String) : ChatUiState
     data class Error(val message: String) : ChatUiState
 }
 
-class ChatViewModel : ViewModel() {
+class ChatViewModel(
+    application: Application,
+    private val engine: LocalLlmEngine,
+    private val modelManager: GgufModelManager
+) : AndroidViewModel(application) {
 
-    private val _messages = MutableStateFlow(
-        listOf(
-            ChatMessage(
-                sender = MessageSender.MODEL,
-                text = "GPT4All is ready. Install a local GGUF model to start chatting."
-            )
-        )
+    @Suppress("unused")
+    constructor(application: Application) : this(
+        application = application,
+        engine = Gpt4AllLocalEngine(),
+        modelManager = GgufModelManager(application)
     )
+
+    private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
 
-    private val _uiState =
-        MutableStateFlow<ChatUiState>(ChatUiState.Idle)
+    private val _uiState = MutableStateFlow<ChatUiState>(ChatUiState.Idle)
     val uiState: StateFlow<ChatUiState> = _uiState.asStateFlow()
 
-    private val _selectedModel =
-        MutableStateFlow("Local GGUF")
-    val selectedModel: StateFlow<String> = _selectedModel.asStateFlow()
+    private val _engineStatus = MutableStateFlow<EngineStatus>(EngineStatus.NoModelLoaded)
+    val engineStatus: StateFlow<EngineStatus> = _engineStatus.asStateFlow()
 
-    private val _systemInstruction =
-        MutableStateFlow("You are GPT4All, a helpful AI assistant.")
-    val systemInstruction: StateFlow<String> =
-        _systemInstruction.asStateFlow()
+    private val _importedModels = MutableStateFlow<List<ImportedModel>>(emptyList())
+    val importedModels: StateFlow<List<ImportedModel>> = _importedModels.asStateFlow()
 
-    fun setSelectedModel(modelName: String) {
-        _selectedModel.value = modelName
+    private val _loadedModel = MutableStateFlow<ImportedModel?>(null)
+    val loadedModel: StateFlow<ImportedModel?> = _loadedModel.asStateFlow()
+
+    private val _isImporting = MutableStateFlow(false)
+    val isImporting: StateFlow<Boolean> = _isImporting.asStateFlow()
+
+    private val _importProgress = MutableStateFlow<Float?>(null)
+    val importProgress: StateFlow<Float?> = _importProgress.asStateFlow()
+
+    private val _engineVersion = MutableStateFlow("Checking native engine...")
+    val engineVersion: StateFlow<String> = _engineVersion.asStateFlow()
+
+    private val _isNativeReady = MutableStateFlow(false)
+    val isNativeReady: StateFlow<Boolean> = _isNativeReady.asStateFlow()
+
+    private val _deviceMemory = MutableStateFlow(DeviceMemoryInfo())
+    val deviceMemory: StateFlow<DeviceMemoryInfo> = _deviceMemory.asStateFlow()
+
+    private val _activeInspection = MutableStateFlow<NativeModelInspection?>(null)
+    val activeInspection: StateFlow<NativeModelInspection?> = _activeInspection.asStateFlow()
+
+    private val _generationConfig = MutableStateFlow(GenerationConfig())
+    val generationConfig: StateFlow<GenerationConfig> = _generationConfig.asStateFlow()
+
+    private val _systemInstruction = MutableStateFlow(
+        "You are GPT4All, a helpful, honest, and concise offline AI assistant."
+    )
+    val systemInstruction: StateFlow<String> = _systemInstruction.asStateFlow()
+
+    private var loadJob: Job? = null
+    private var generationJob: Job? = null
+    private var importJob: Job? = null
+
+    init {
+        initializeEngineAndModels()
     }
 
-    fun setSystemInstruction(instruction: String) {
-        _systemInstruction.value = instruction
+    private fun initializeEngineAndModels() {
+        val appContext = getApplication<Application>()
+        val initResult = engine.initialize(appContext)
+        initResult.fold(
+            onSuccess = { version ->
+                _engineVersion.value = version
+                _isNativeReady.value = true
+                _engineStatus.value = EngineStatus.NativeEngineReady
+                refreshDeviceMemory()
+            },
+            onFailure = { error ->
+                _isNativeReady.value = false
+                val msg = error.message ?: "Native ARM64 engine failed to initialize."
+                _engineVersion.value = "Unavailable"
+                _engineStatus.value = EngineStatus.ModelError(msg)
+                refreshDeviceMemory()
+            }
+        )
+        refreshModels()
+    }
+
+    fun refreshDeviceMemory() {
+        val (nativeTotal, nativeAvail) = engine.getDeviceRamBytes()
+        if (nativeTotal > 0L) {
+            _deviceMemory.value = DeviceMemoryInfo(nativeTotal, nativeAvail)
+            return
+        }
+        try {
+            val am = getApplication<Application>().getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            if (am != null) {
+                val memInfo = ActivityManager.MemoryInfo()
+                am.getMemoryInfo(memInfo)
+                _deviceMemory.value = DeviceMemoryInfo(memInfo.totalMem, memInfo.availMem)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to query device RAM", e)
+        }
+    }
+
+    fun refreshModels() {
+        viewModelScope.launch {
+            _importedModels.value = modelManager.listModels()
+            if (_loadedModel.value == null && _isNativeReady.value && _engineStatus.value is EngineStatus.NativeEngineReady) {
+                _engineStatus.value = EngineStatus.NoModelLoaded
+            }
+        }
+    }
+
+    fun importModelFromUri(uri: Uri) {
+        if (importJob?.isActive == true) return
+        importJob = viewModelScope.launch {
+            _isImporting.value = true
+            _importProgress.value = null
+            val result = modelManager.importModelFromUri(uri) { progress ->
+                _importProgress.value = progress
+            }
+            _isImporting.value = false
+            _importProgress.value = null
+
+            result.fold(
+                onSuccess = { imported ->
+                    _importedModels.value = modelManager.listModels()
+                    if (_isNativeReady.value) {
+                        val inspection = engine.inspectModel(
+                            imported.filePath,
+                            _generationConfig.value.contextLength
+                        )
+                        _activeInspection.value = inspection
+                        if (!inspection.isValid) {
+                            _uiState.value = ChatUiState.Error(
+                                inspection.errorMessage ?: "Imported GGUF is incompatible with this backend."
+                            )
+                        } else {
+                            _uiState.value = ChatUiState.Idle
+                        }
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.value = ChatUiState.Error(
+                        error.message ?: "Failed to import GGUF file."
+                    )
+                }
+            )
+        }
+    }
+
+    fun loadModel(model: ImportedModel) {
+        if (!_isNativeReady.value) {
+            _engineStatus.value = EngineStatus.ModelError(
+                "Native ARM64 engine is unavailable on this device/ABI."
+            )
+            return
+        }
+        if (loadJob?.isActive == true) {
+            return
+        }
+        if (generationJob?.isActive == true) {
+            stopGeneration()
+        }
+
+        loadJob = viewModelScope.launch {
+            refreshDeviceMemory()
+            val config = _generationConfig.value
+            _engineStatus.value = EngineStatus.ModelLoading(model.fileName, 0f)
+            _uiState.value = ChatUiState.Idle
+
+            val inspection = engine.inspectModel(model.filePath, config.contextLength)
+            _activeInspection.value = inspection
+            if (!inspection.isValid) {
+                val err = inspection.errorMessage ?: "Model validation failed."
+                _loadedModel.value = null
+                _engineStatus.value = EngineStatus.ModelError(err)
+                _uiState.value = ChatUiState.Error(err)
+                return@launch
+            }
+
+            val targetContext = if (inspection.maxContextLength > 0) {
+                minOf(config.contextLength, inspection.maxContextLength)
+            } else {
+                config.contextLength
+            }
+
+            val result = engine.loadModel(
+                modelPath = model.filePath,
+                contextLength = targetContext,
+                threadCount = config.threadCount
+            ) { progress ->
+                _engineStatus.value = EngineStatus.ModelLoading(model.fileName, progress)
+            }
+
+            result.fold(
+                onSuccess = { effectiveCtx ->
+                    refreshDeviceMemory()
+                    _loadedModel.value = model
+                    _uiState.value = ChatUiState.Idle
+                    loadJob = null
+                    _engineStatus.value = EngineStatus.ModelLoaded(model, effectiveCtx)
+                },
+                onFailure = { error ->
+                    _loadedModel.value = null
+                    val msg = error.message ?: "Failed to load GGUF model."
+                    loadJob = null
+                    _engineStatus.value = EngineStatus.ModelError(msg)
+                    _uiState.value = ChatUiState.Error(msg)
+                }
+            )
+        }
+    }
+
+    fun unloadModel() {
+        if (generationJob?.isActive == true) {
+            engine.stopGeneration()
+            generationJob?.cancel()
+            generationJob = null
+        }
+        viewModelScope.launch {
+            engine.unloadModel()
+            _loadedModel.value = null
+            _engineStatus.value = if (_isNativeReady.value) {
+                EngineStatus.NoModelLoaded
+            } else {
+                EngineStatus.ModelError("Native engine unavailable.")
+            }
+            refreshDeviceMemory()
+        }
+    }
+
+    fun deleteModel(model: ImportedModel) {
+        viewModelScope.launch {
+            if (_loadedModel.value?.filePath == model.filePath) {
+                if (generationJob?.isActive == true) {
+                    engine.stopGeneration()
+                    generationJob?.cancel()
+                    generationJob = null
+                }
+                engine.unloadModel()
+                _loadedModel.value = null
+                _engineStatus.value = if (_isNativeReady.value) {
+                    EngineStatus.NoModelLoaded
+                } else {
+                    EngineStatus.ModelError("Native engine unavailable.")
+                }
+            }
+            modelManager.deleteModel(model)
+            _importedModels.value = modelManager.listModels()
+        }
+    }
+
+    fun updateGenerationConfig(newConfig: GenerationConfig, newSystemInstruction: String) {
+        _generationConfig.value = newConfig
+        _systemInstruction.value = newSystemInstruction
     }
 
     fun clearChat() {
+        if (generationJob?.isActive == true) {
+            stopGeneration()
+        }
         _messages.value = emptyList()
         _uiState.value = ChatUiState.Idle
     }
 
     fun sendMessage(userText: String) {
-        if (userText.isBlank()) return
+        val trimmed = userText.trim()
+        if (trimmed.isEmpty()) return
 
-        val updated = _messages.value.toMutableList()
-        updated.add(
-            ChatMessage(
-                sender = MessageSender.USER,
-                text = userText
+        val activeModel = _loadedModel.value
+        if (activeModel == null || !engine.isModelLoaded()) {
+            _engineStatus.value = if (_isNativeReady.value) {
+                EngineStatus.NoModelLoaded
+            } else {
+                EngineStatus.ModelError("Native ARM64 engine is not available.")
+            }
+            _uiState.value = ChatUiState.Error(
+                "No GGUF model is loaded. Import and load a local .gguf model first."
             )
-        )
-        updated.add(
-            ChatMessage(
-                sender = MessageSender.MODEL,
-                text = "Local GGUF inference is not installed yet. No cloud service is being used."
-            )
-        )
+            return
+        }
 
-        _messages.value = updated
-        _uiState.value = ChatUiState.Idle
+        if (generationJob?.isActive == true || loadJob?.isActive == true) {
+            return
+        }
+
+        val userMsg = ChatMessage(sender = MessageSender.USER, text = trimmed)
+        val updatedHistory = _messages.value + userMsg
+        _messages.value = updatedHistory
+
+        val style = ChatPromptFormatter.detectStyle(
+            architecture = activeModel.architecture,
+            chatTemplate = activeModel.chatTemplate ?: _activeInspection.value?.chatTemplate
+        )
+        val formattedPrompt = ChatPromptFormatter.formatPrompt(
+            systemInstruction = _systemInstruction.value,
+            history = updatedHistory,
+            style = style
+        )
+        val config = _generationConfig.value
+
+        generationJob = viewModelScope.launch {
+            _engineStatus.value = EngineStatus.Generating(activeModel.fileName)
+            _uiState.value = ChatUiState.Streaming("")
+
+            val accumulator = StringBuilder()
+            var lastUiUpdateTime = 0L
+
+            try {
+                val result = engine.generate(formattedPrompt, config) { chunk ->
+                    accumulator.append(chunk)
+                    val now = System.currentTimeMillis()
+                    if (now - lastUiUpdateTime >= 40L || accumulator.length <= 24) {
+                        lastUiUpdateTime = now
+                        _uiState.value = ChatUiState.Streaming(accumulator.toString())
+                    }
+                }
+
+                val finalOutput = accumulator.toString().trimEnd()
+                result.fold(
+                    onSuccess = {
+                        if (finalOutput.isNotEmpty()) {
+                            _messages.value = _messages.value + ChatMessage(
+                                sender = MessageSender.MODEL,
+                                text = finalOutput
+                            )
+                        }
+                        _uiState.value = ChatUiState.Idle
+                        if (_engineStatus.value !is EngineStatus.GenerationStopped) {
+                            val currentModel = _loadedModel.value
+                            if (currentModel != null) {
+                                _engineStatus.value = EngineStatus.ModelLoaded(
+                                    currentModel,
+                                    config.contextLength
+                                )
+                            }
+                        }
+                    },
+                    onFailure = { error ->
+                        if (finalOutput.isNotEmpty()) {
+                            _messages.value = _messages.value + ChatMessage(
+                                sender = MessageSender.MODEL,
+                                text = finalOutput
+                            )
+                        }
+                        val errMsg = error.message ?: "Native inference failed."
+                        _uiState.value = ChatUiState.Error(errMsg)
+                        _engineStatus.value = EngineStatus.ModelError(errMsg)
+                    }
+                )
+            } catch (ce: CancellationException) {
+                val partial = accumulator.toString().trimEnd()
+                if (partial.isNotEmpty()) {
+                    _messages.value = _messages.value + ChatMessage(
+                        sender = MessageSender.MODEL,
+                        text = partial
+                    )
+                }
+                _uiState.value = ChatUiState.Idle
+                _engineStatus.value = EngineStatus.GenerationStopped(activeModel.fileName)
+                throw ce
+            } catch (oom: OutOfMemoryError) {
+                Log.e(TAG, "OutOfMemoryError during generation", oom)
+                val msg = "Device ran out of memory during inference. Try lowering context length."
+                _uiState.value = ChatUiState.Error(msg)
+                _engineStatus.value = EngineStatus.ModelError(msg)
+            } finally {
+                if (generationJob === coroutineContext[Job]) {
+                    generationJob = null
+                }
+            }
+        }
+    }
+
+    fun stopGeneration() {
+        engine.stopGeneration()
+        val active = _loadedModel.value
+        if (active != null) {
+            _engineStatus.value = EngineStatus.GenerationStopped(active.fileName)
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        loadJob?.cancel()
+        generationJob?.cancel()
+        importJob?.cancel()
+        engine.stopGeneration()
+        engine.close()
     }
 }

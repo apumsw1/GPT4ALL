@@ -1,0 +1,25 @@
+# ninja log v5
+1	180	1796589382194231503	CMakeFiles/ggml-cpu.dir/third_party/llama.cpp-mainline/ggml/src/ggml-alloc.c.o	5df757e2261a78c2
+2	343	1796589382357702051	CMakeFiles/ggml-cpu.dir/third_party/llama.cpp-mainline/ggml/src/ggml-backend.c.o	fc697096c0e1944a
+4	472	1796589382487551843	CMakeFiles/ggml-cpu.dir/third_party/llama.cpp-mainline/ggml/src/ggml-aarch64.c.o	854ce51c01f31c3
+7	932	1796589382944919011	CMakeFiles/ggml-cpu.dir/third_party/llama.cpp-mainline/ggml/src/llamafile/sgemm.cpp.o	ec45b369a51a4a6a
+5	1784	1796589383792332288	CMakeFiles/ggml-cpu.dir/third_party/llama.cpp-mainline/ggml/src/ggml-quants.c.o	2a9405e5495931dd
+3	2835	1796589384803078379	CMakeFiles/ggml-cpu.dir/third_party/llama.cpp-mainline/ggml/src/ggml.c.o	89bc4de3cc64a3
+344	4333	1796589386298654325	CMakeFiles/llama-mainline-cpu.dir/third_party/llama.cpp-mainline/src/llama-grammar.cpp.o	e3afba4422e0ded9
+473	4665	1796589386661853589	CMakeFiles/llama-mainline-cpu.dir/third_party/llama.cpp-mainline/src/llama-sampling.cpp.o	16f3085019050245
+933	4859	1796589386870826723	CMakeFiles/llama-mainline-cpu.dir/third_party/llama.cpp-mainline/src/unicode-data.cpp.o	785c49de4ebc5a58
+1784	5951	1796589387946914776	CMakeFiles/llama-mainline-cpu.dir/third_party/llama.cpp-mainline/src/llama-vocab.cpp.o	c82564274cbc6c72
+4860	6653	1796589388665645113	CMakeFiles/llmodel.dir/src/dlhandle.cpp.o	d19177aa12fdf3a2
+4336	8130	1796589390107404998	CMakeFiles/llamamodel-mainline-cpu.dir/src/llmodel_shared.cpp.o	c9c6a3bbb3b3528e
+4666	10136	1796589392100141308	CMakeFiles/llamamodel-mainline-cpu.dir/src/llamamodel.cpp.o	8aaa92ea2cb20cfb
+6653	10268	1796589392274576727	CMakeFiles/llmodel.dir/src/llmodel_c.cpp.o	ba02282214d3c30c
+2835	11030	1796589392969449771	CMakeFiles/llama-mainline-cpu.dir/third_party/llama.cpp-mainline/src/unicode.cpp.o	1bb164d9e4fdf32a
+8130	11710	1796589393716708459	CMakeFiles/llmodel.dir/src/llmodel_shared.cpp.o	277b58ada49af6ad
+5951	12419	1796589394407463156	CMakeFiles/llmodel.dir/src/llmodel.cpp.o	449e6bb6bc72fc7b
+181	15886	1796589397826673778	CMakeFiles/llama-mainline-cpu.dir/third_party/llama.cpp-mainline/src/llama.cpp.o	6f385af8df5abd93
+35	92	1796589501144713319	libllama-mainline-cpu.a	b2f4648e2a7562b8
+36	104	1796589501152332334	/app/applet/app/build/intermediates/cxx/Debug/w4b6nst6/obj/arm64-v8a/libllmodel.so	1c9eef83d9839616
+92	251	1796589501266848497	/app/applet/app/build/intermediates/cxx/Debug/w4b6nst6/obj/arm64-v8a/libllamamodel-mainline-cpu.so	b70d854e6af65e61
+37	1433	1796589502485814100	CMakeFiles/gpt4all_jni.dir/gpt4all_jni.cpp.o	1b1e0c221901239d
+36	2355	1796589503404210838	CMakeFiles/gpt4all_jni.dir/native-lib.cpp.o	d1c474ea173a305a
+2355	2391	1796589503445388622	/app/applet/app/build/intermediates/cxx/Debug/w4b6nst6/obj/arm64-v8a/libgpt4all_jni.so	ad540617df76c2ba

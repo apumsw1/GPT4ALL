@@ -1,0 +1,13 @@
+/app/applet/app/src/main/cpp/third_party/llama.cpp-mainline/ggml/include/ggml.h
+/app/applet/app/src/main/cpp/third_party/llama.cpp-mainline/ggml/include/ggml-alloc.h
+/app/applet/app/src/main/cpp/third_party/llama.cpp-mainline/ggml/include/ggml-backend.h
+/app/applet/app/src/main/cpp/third_party/llama.cpp-mainline/ggml/src/ggml-quants.h
+/app/applet/app/src/main/cpp/third_party/llama.cpp-mainline/ggml/src/ggml-aarch64.h
+/app/applet/app/src/main/cpp/third_party/llama.cpp-mainline/ggml/src/llamafile/sgemm.h
+/app/applet/app/.cxx/Debug/w4b6nst6/arm64-v8a/CMakeFiles/ggml-cpu.dir/third_party/llama.cpp-mainline/ggml/src/ggml.c.o
+/app/applet/app/.cxx/Debug/w4b6nst6/arm64-v8a/CMakeFiles/ggml-cpu.dir/third_party/llama.cpp-mainline/ggml/src/ggml-alloc.c.o
+/app/applet/app/.cxx/Debug/w4b6nst6/arm64-v8a/CMakeFiles/ggml-cpu.dir/third_party/llama.cpp-mainline/ggml/src/ggml-backend.c.o
+/app/applet/app/.cxx/Debug/w4b6nst6/arm64-v8a/CMakeFiles/ggml-cpu.dir/third_party/llama.cpp-mainline/ggml/src/ggml-quants.c.o
+/app/applet/app/.cxx/Debug/w4b6nst6/arm64-v8a/CMakeFiles/ggml-cpu.dir/third_party/llama.cpp-mainline/ggml/src/ggml-aarch64.c.o
+/app/applet/app/.cxx/Debug/w4b6nst6/arm64-v8a/CMakeFiles/ggml-cpu.dir/third_party/llama.cpp-mainline/ggml/src/llamafile/sgemm.cpp.o
+/app/applet/app/src/main/cpp/third_party/llama.cpp-mainline/include/llama.h

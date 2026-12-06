@@ -1,3 +1,8 @@
 <resources>
     <string name="app_name">GPT4All</string>
+    <string name="offline_engine_subtitle">Offline ARM64 GGUF Inference</string>
+    <string name="import_gguf_model">Import GGUF Model</string>
+    <string name="manage_models">Manage Models</string>
+    <string name="no_model_loaded">No Model Loaded</string>
+    <string name="stop_generation">Stop</string>
 </resources>

@@ -1,0 +1,7 @@
+/app/applet/app/.cxx/Debug/w4b6nst6/arm64-v8a/CMakeFiles/ggml-cpu.dir
+/app/applet/app/.cxx/Debug/w4b6nst6/arm64-v8a/CMakeFiles/llama-mainline-cpu.dir
+/app/applet/app/.cxx/Debug/w4b6nst6/arm64-v8a/CMakeFiles/llamamodel-mainline-cpu.dir
+/app/applet/app/.cxx/Debug/w4b6nst6/arm64-v8a/CMakeFiles/llmodel.dir
+/app/applet/app/.cxx/Debug/w4b6nst6/arm64-v8a/CMakeFiles/gpt4all_jni.dir
+/app/applet/app/.cxx/Debug/w4b6nst6/arm64-v8a/CMakeFiles/edit_cache.dir
+/app/applet/app/.cxx/Debug/w4b6nst6/arm64-v8a/CMakeFiles/rebuild_cache.dir
