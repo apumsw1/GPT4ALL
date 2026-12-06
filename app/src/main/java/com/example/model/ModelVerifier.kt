@@ -49,7 +49,7 @@ object ModelVerifier {
 
         // Never treat catalogue/listing/blob HTML pages as direct binary download URLs
         if (path.endsWith("/")) return false
-        if (host.endsWith("huggingface.co")) {
+        if (isHuggingFaceHost(host)) {
             if (path == "/models" || path.startsWith("/models/") || path.contains("/blob/") || path.contains("/tree/")) {
                 return false
             }
@@ -57,13 +57,60 @@ object ModelVerifier {
                 return false
             }
         }
-        if (host.endsWith("gpt4all.io") && path == "/models/gguf") {
+        if (isGpt4AllHost(host) && path == "/models/gguf") {
             return false
         }
         if (!path.endsWith(".gguf")) return false
 
         return true
     }
+
+    fun isTrustedRedirectTargetUrl(
+        originalUrl: String,
+        finalUrl: String,
+        allowLocalhost: Boolean = false
+    ): Boolean {
+        val orig = try {
+            URI(originalUrl.trim())
+        } catch (_: Exception) {
+            return false
+        }
+        val target = try {
+            URI(finalUrl.trim())
+        } catch (_: Exception) {
+            return false
+        }
+        val origHost = orig.host?.lowercase() ?: return false
+        val targetScheme = target.scheme?.lowercase() ?: return false
+        val targetHost = target.host?.lowercase() ?: return false
+
+        val validScheme = targetScheme == "https" ||
+            (allowLocalhost && targetScheme == "http" && (targetHost == "127.0.0.1" || targetHost == "localhost"))
+        if (!validScheme) return false
+
+        if (allowLocalhost && (origHost == "127.0.0.1" || origHost == "localhost")) {
+            return targetHost == "127.0.0.1" || targetHost == "localhost"
+        }
+
+        return when {
+            isHuggingFaceHost(origHost) -> isTrustedHuggingFaceDownloadHost(targetHost)
+            isGpt4AllHost(origHost) -> isGpt4AllHost(targetHost) || isTrustedHuggingFaceDownloadHost(targetHost)
+            else -> targetHost == origHost
+        }
+    }
+
+    private fun isHuggingFaceHost(host: String): Boolean =
+        host == "huggingface.co" || host.endsWith(".huggingface.co")
+
+    private fun isTrustedHuggingFaceDownloadHost(host: String): Boolean =
+        isHuggingFaceHost(host) ||
+            host == "xethub.hf.co" ||
+            host.endsWith(".xethub.hf.co") ||
+            host == "hf.co" ||
+            host.endsWith(".hf.co")
+
+    private fun isGpt4AllHost(host: String): Boolean =
+        host == "gpt4all.io" || host.endsWith(".gpt4all.io")
 
     fun inferQuantizationFromName(fileName: String): String? {
         val upper = fileName.uppercase()
@@ -172,11 +219,11 @@ object ModelVerifier {
         if (!licenseOk) reasons += "Missing license"
 
         val urlOk = isDirectGgufDownloadUrl(downloadUrl, allowLocalhost) &&
-            isDirectGgufDownloadUrl(probe.finalUrl, allowLocalhost) &&
+            isTrustedRedirectTargetUrl(downloadUrl, probe.finalUrl, allowLocalhost) &&
             probe.isReachable &&
             !probe.isHtmlContent
         if (!urlOk) {
-            reasons += (probe.errorReason ?: "Download URL is not a direct reachable GGUF file")
+            reasons += (probe.errorReason ?: "Download URL or redirect target failed verification")
         }
 
         val compat = evaluateCompatibility(

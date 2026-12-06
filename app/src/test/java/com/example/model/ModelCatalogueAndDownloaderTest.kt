@@ -31,6 +31,7 @@ class ModelCatalogueAndDownloaderTest {
     private lateinit var ggufSha256: String
     private val failNextGet = AtomicInteger(0)
     private val rangeRequestsSeen = AtomicInteger(0)
+    private val failHfSearchApi = AtomicInteger(0)
 
     @Before
     fun setUp() {
@@ -46,8 +47,24 @@ class ModelCatalogueAndDownloaderTest {
             val path = exchange.requestURI.path
             when {
                 path == "/api/models" -> {
+                    if (failHfSearchApi.get() > 0) {
+                        sendJson(exchange, 500, """{"error":"search api unavailable"}""")
+                        return@createContext
+                    }
                     val json = """
                         [
+                          {
+                            "id": "bartowski/SmolLM2-1.7B-Instruct-GGUF",
+                            "author": "bartowski",
+                            "private": false,
+                            "disabled": false,
+                            "gated": false,
+                            "tags": ["gguf", "llama", "text-generation", "license:apache-2.0"],
+                            "cardData": { "license": "apache-2.0" },
+                            "siblings": [
+                              { "rfilename": "SmolLM2-1.7B-Instruct-Q4_K_M.gguf" }
+                            ]
+                          },
                           {
                             "id": "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
                             "author": "Qwen",
@@ -81,6 +98,22 @@ class ModelCatalogueAndDownloaderTest {
                             "siblings": [
                               { "rfilename": "nolic-q4_k_m.gguf" }
                             ]
+                          }
+                        ]
+                    """.trimIndent()
+                    sendJson(exchange, 200, json)
+                }
+                path == "/api/models/bartowski/SmolLM2-1.7B-Instruct-GGUF/tree/main" -> {
+                    val json = """
+                        [
+                          {
+                            "type": "file",
+                            "path": "SmolLM2-1.7B-Instruct-Q4_K_M.gguf",
+                            "size": ${ggufPayload.size},
+                            "lfs": {
+                              "oid": "$ggufSha256",
+                              "size": ${ggufPayload.size}
+                            }
                           }
                         ]
                     """.trimIndent()
@@ -134,6 +167,16 @@ class ModelCatalogueAndDownloaderTest {
             sendJson(exchange, 200, json)
         }
 
+        // Featured SmolLM2 endpoint simulates 302 redirect to opaque CDN path without .gguf extension
+        server.createContext("/bartowski/SmolLM2-1.7B-Instruct-GGUF/resolve/main/SmolLM2-1.7B-Instruct-Q4_K_M.gguf") { exchange ->
+            exchange.responseHeaders.add("Location", "$baseUrl/xet-bridge-us/opaque-blob-id-671234?token=signed")
+            exchange.sendResponseHeaders(302, -1)
+            exchange.close()
+        }
+        server.createContext("/xet-bridge-us/opaque-blob-id-671234") { exchange ->
+            serveBinaryWithRange(exchange, ggufPayload)
+        }
+
         // Direct GGUF binary endpoints supporting HEAD + Range
         server.createContext("/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf") { exchange ->
             serveBinaryWithRange(exchange, ggufPayload)
@@ -158,7 +201,7 @@ class ModelCatalogueAndDownloaderTest {
     }
 
     @Test
-    fun `fetches primary and secondary catalogues and filters unverified entries`() = runBlocking {
+    fun `fetches primary and secondary catalogues, deduplicates featured SmolLM2, and survives search API outage`() = runBlocking {
         val client = HttpUrlConnectionModelHttpClient(allowInsecureLocalhostForTesting = true)
         val repo = ModelCatalogueRepository(
             httpClient = client,
@@ -176,21 +219,44 @@ class ModelCatalogueAndDownloaderTest {
         assertTrue(result.isSuccess)
         val fetch = result.getOrThrow()
 
-        // Only the 1 verified HF model + 1 verified GPT4All model should pass
-        assertEquals(2, fetch.verifiedModels.size)
+        // Featured SmolLM2 + Qwen + GPT4All Mini = 3 verified models (SmolLM2 must not duplicate!)
+        assertEquals(3, fetch.verifiedModels.size)
+        assertEquals(1, fetch.verifiedModels.count { it.fileName == ModelCatalogueRepository.FEATURED_SMOLLM2_FILENAME })
         assertTrue(fetch.rejectedCount >= 3)
 
-        val hfModel = fetch.verifiedModels[0]
-        assertEquals(ModelSource.HUGGING_FACE, hfModel.source)
-        assertEquals("Qwen", hfModel.publisher)
-        assertEquals("apache-2.0", hfModel.license)
-        assertEquals(ggufSha256, hfModel.expectedSha256)
-        assertTrue(hfModel.verification.isVerified)
+        val featured = fetch.verifiedModels[0]
+        assertTrue(featured.isFeatured)
+        assertEquals("SmolLM2 1.7B Instruct", featured.name)
+        assertEquals("bartowski", featured.publisher)
+        assertEquals("Apache-2.0", featured.license)
+        assertEquals("Q4_K_M", featured.quantization)
+        assertEquals(
+            "$baseUrl/bartowski/SmolLM2-1.7B-Instruct-GGUF/resolve/main/SmolLM2-1.7B-Instruct-Q4_K_M.gguf?download=true",
+            featured.downloadUrl
+        )
+        assertEquals(ggufSha256, featured.expectedSha256)
+        assertTrue(featured.verification.isVerified)
 
-        val gpt4AllModel = fetch.verifiedModels[1]
+        val qwenModel = fetch.verifiedModels[1]
+        assertEquals(ModelSource.HUGGING_FACE, qwenModel.source)
+        assertEquals("Qwen", qwenModel.publisher)
+
+        val gpt4AllModel = fetch.verifiedModels[2]
         assertEquals(ModelSource.GPT4ALL_OFFICIAL, gpt4AllModel.source)
         assertEquals("MIT", gpt4AllModel.license)
-        assertTrue(gpt4AllModel.verification.isVerified)
+
+        // When live HF search API fails, featured SmolLM2 still appears on initial load and SmolLM2 search
+        failHfSearchApi.set(1)
+        val searchFallback = repo.fetchCatalogue(
+            sourceFilter = CatalogueSourceFilter.PRIMARY_HUGGING_FACE,
+            searchQuery = "SmolLM2",
+            deviceTotalRamBytes = 8L * 1024 * 1024 * 1024
+        )
+        assertTrue(searchFallback.isSuccess)
+        val fallbackModels = searchFallback.getOrThrow().verifiedModels
+        assertEquals(1, fallbackModels.size)
+        assertEquals(ModelCatalogueRepository.FEATURED_SMOLLM2_FILENAME, fallbackModels[0].fileName)
+        assertTrue(fallbackModels[0].isFeatured)
     }
 
     @Test

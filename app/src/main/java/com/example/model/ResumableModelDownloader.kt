@@ -207,6 +207,14 @@ class ResumableModelDownloader(
 
                 if (streamResponse != null) {
                     streamResponse.use { resp ->
+                        if (!ModelVerifier.isTrustedRedirectTargetUrl(
+                                originalUrl = model.downloadUrl,
+                                finalUrl = resp.finalUrl,
+                                allowLocalhost = allowLocalhostForTesting
+                            )
+                        ) {
+                            throw SecurityException("Blocked untrusted redirect host: ${resp.finalUrl}")
+                        }
                         val append = resp.isPartialContent && existingBytes > 0L
                         if (!append && existingBytes > 0L) {
                             partFile.delete()

@@ -119,4 +119,57 @@ class ModelVerifierTest {
         )
         assertFalse(split.isCompatible)
     }
+
+    @Test
+    fun `accepts trusted Hugging Face Xet and LFS redirects and rejects untrusted redirect hosts`() {
+        val originalUrl =
+            "https://huggingface.co/bartowski/SmolLM2-1.7B-Instruct-GGUF/resolve/main/SmolLM2-1.7B-Instruct-Q4_K_M.gguf?download=true"
+        val sixGb = 6L * 1024 * 1024 * 1024
+
+        val xetRedirectUrl =
+            "https://cas-bridge.xethub.hf.co/xet-bridge-us/67123456abcdef?X-Amz-Algorithm=AWS4-HMAC-SHA256"
+        val lfsRedirectUrl =
+            "https://cdn-lfs-us-1.hf.co/repos/ab/cd/1234567890abcdef"
+        val evilRedirectUrl =
+            "https://evil-cdn.example.com/payload.gguf"
+
+        assertTrue(ModelVerifier.isDirectGgufDownloadUrl(originalUrl))
+        assertTrue(ModelVerifier.isTrustedRedirectTargetUrl(originalUrl, xetRedirectUrl))
+        assertTrue(ModelVerifier.isTrustedRedirectTargetUrl(originalUrl, lfsRedirectUrl))
+        assertFalse(ModelVerifier.isTrustedRedirectTargetUrl(originalUrl, evilRedirectUrl))
+        assertFalse(ModelVerifier.isTrustedRedirectTargetUrl(originalUrl, "http://xethub.hf.co/insecure"))
+
+        val verifiedXet = ModelVerifier.verifyCandidate(
+            fileName = "SmolLM2-1.7B-Instruct-Q4_K_M.gguf",
+            publisher = "bartowski",
+            license = "Apache-2.0",
+            fileSizeBytes = 1_055_609_824L,
+            downloadUrl = originalUrl,
+            architecture = "llama",
+            quantization = "Q4_K_M",
+            tags = listOf("gguf", "text-generation"),
+            isEmbeddingModel = false,
+            ramRequiredBytes = null,
+            deviceTotalRamBytes = sixGb,
+            probe = validProbe(xetRedirectUrl, 1_055_609_824L)
+        )
+        assertTrue(verifiedXet.isVerified)
+
+        val rejectedEvil = ModelVerifier.verifyCandidate(
+            fileName = "SmolLM2-1.7B-Instruct-Q4_K_M.gguf",
+            publisher = "bartowski",
+            license = "Apache-2.0",
+            fileSizeBytes = 1_055_609_824L,
+            downloadUrl = originalUrl,
+            architecture = "llama",
+            quantization = "Q4_K_M",
+            tags = listOf("gguf", "text-generation"),
+            isEmbeddingModel = false,
+            ramRequiredBytes = null,
+            deviceTotalRamBytes = sixGb,
+            probe = validProbe(evilRedirectUrl, 1_055_609_824L)
+        )
+        assertFalse(rejectedEvil.isVerified)
+        assertFalse(rejectedEvil.downloadUrlVerified)
+    }
 }

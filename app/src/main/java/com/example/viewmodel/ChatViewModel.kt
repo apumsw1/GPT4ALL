@@ -56,7 +56,8 @@ class ChatViewModel(
     private val engine: LocalLlmEngine,
     private val modelManager: GgufModelManager,
     private val catalogueRepository: ModelCatalogueRepository = ModelCatalogueRepository(),
-    httpClient: ModelHttpClient = HttpUrlConnectionModelHttpClient()
+    httpClient: ModelHttpClient = HttpUrlConnectionModelHttpClient(),
+    allowLocalhostForTesting: Boolean = false
 ) : AndroidViewModel(application) {
 
     @Suppress("unused")
@@ -65,7 +66,8 @@ class ChatViewModel(
         engine = Gpt4AllLocalEngine(),
         modelManager = GgufModelManager(application),
         catalogueRepository = ModelCatalogueRepository(),
-        httpClient = HttpUrlConnectionModelHttpClient()
+        httpClient = HttpUrlConnectionModelHttpClient(),
+        allowLocalhostForTesting = false
     )
 
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
@@ -122,6 +124,7 @@ class ChatViewModel(
         modelsDirectory = modelManager.modelsDirectory,
         httpClient = httpClient,
         scope = viewModelScope,
+        allowLocalhostForTesting = allowLocalhostForTesting,
         onModelReady = { _, _ ->
             _importedModels.value = modelManager.listModels()
         }
@@ -479,7 +482,8 @@ class ChatViewModel(
                 onSuccess = { fetch ->
                     _catalogueState.value = CatalogueUiState.Loaded(
                         models = fetch.verifiedModels,
-                        filteredOutCount = fetch.rejectedCount
+                        filteredOutCount = fetch.rejectedCount,
+                        sourceWarnings = fetch.sourceWarnings
                     )
                 },
                 onFailure = { err ->

@@ -55,7 +55,9 @@ class ModelCatalogueRepository(
         val expectedMd5: String?,
         val description: String?,
         val tags: List<String>,
-        val isEmbeddingModel: Boolean
+        val isEmbeddingModel: Boolean,
+        val isFeatured: Boolean = false,
+        val approximateSizeLabel: String? = null
     )
 
     private data class HfTreeFile(
@@ -79,6 +81,14 @@ class ModelCatalogueRepository(
         val fetchSecondary = sourceFilter == CatalogueSourceFilter.ALL ||
             sourceFilter == CatalogueSourceFilter.SECONDARY_GPT4ALL
 
+        val featuredDraft = if (fetchPrimary && matchesFeaturedQuery(query)) {
+            buildAndEnrichFeaturedSmolLm2Draft()
+        } else null
+
+        if (featuredDraft != null) {
+            drafts += featuredDraft
+        }
+
         val primaryResult = if (fetchPrimary) {
             runCatching { fetchHuggingFaceCandidates(query, deviceTotalRamBytes) }
         } else null
@@ -93,7 +103,7 @@ class ModelCatalogueRepository(
                 preFilteredRejects += rejected
             },
             onFailure = { err ->
-                warnings += "Hugging Face Hub error: ${err.message ?: "Request failed"}"
+                warnings += "Hugging Face search API error: ${err.message ?: "Request failed"}"
             }
         )
 
@@ -107,20 +117,21 @@ class ModelCatalogueRepository(
             }
         )
 
-        val allFailed = (primaryResult == null || primaryResult.isFailure) &&
+        // Deduplicate by canonical repo+filename (or URL without query params) so featured model
+        // is never duplicated if live HF search also returns bartowski/SmolLM2-1.7B-Instruct-GGUF.
+        val uniqueDrafts = drafts.distinctBy(::canonicalDedupKey)
+        val verified = verifyCandidatesConcurrently(uniqueDrafts, deviceTotalRamBytes)
+        val postRejected = uniqueDrafts.size - verified.size
+
+        val allSourcesFailed = (primaryResult == null || primaryResult.isFailure) &&
             (secondaryResult == null || secondaryResult.isFailure)
-        if (allFailed) {
+        if (allSourcesFailed && verified.isEmpty()) {
             return Result.failure(
                 IllegalStateException(
                     warnings.joinToString(" | ").ifBlank { "Unable to reach model catalogue sources." }
                 )
             )
         }
-
-        // Deduplicate by resolved direct download URL, preserving Primary Source order first
-        val uniqueDrafts = drafts.distinctBy { it.downloadUrl }
-        val verified = verifyCandidatesConcurrently(uniqueDrafts, deviceTotalRamBytes)
-        val postRejected = uniqueDrafts.size - verified.size
 
         return Result.success(
             CatalogueFetchResult(
@@ -129,6 +140,72 @@ class ModelCatalogueRepository(
                 sourceWarnings = warnings
             )
         )
+    }
+
+    private fun matchesFeaturedQuery(query: String): Boolean {
+        if (query.isBlank()) return true
+        val tokens = query.lowercase(Locale.US).split(Regex("\\s+")).filter { it.isNotBlank() }
+        val searchable = "smollm2 1.7b instruct q4_k_m bartowski gguf bartowski/smollm2-1.7b-instruct-gguf"
+        return tokens.all { searchable.contains(it) }
+    }
+
+    private suspend fun buildAndEnrichFeaturedSmolLm2Draft(): CandidateDraft {
+        val repoId = FEATURED_SMOLLM2_REPO_ID
+        val fileName = FEATURED_SMOLLM2_FILENAME
+        val directUrl = "${huggingFaceBaseUrl.trimEnd('/')}/$repoId/resolve/main/$fileName?download=true"
+
+        var realSizeBytes = 0L
+        var realSha256: String? = null
+        runCatching {
+            val treeFiles = fetchHfTreeFiles(repoId)
+            val match = treeFiles.firstOrNull {
+                it.path.equals(fileName, ignoreCase = true) ||
+                    it.path.substringAfterLast('/').equals(fileName, ignoreCase = true)
+            }
+            if (match != null) {
+                if (match.sizeBytes > 0L) realSizeBytes = match.sizeBytes
+                realSha256 = match.sha256
+            }
+        }
+
+        return CandidateDraft(
+            id = "hf:$repoId:$fileName",
+            source = ModelSource.HUGGING_FACE,
+            name = "SmolLM2 1.7B Instruct",
+            fileName = fileName,
+            repoId = repoId,
+            publisher = "bartowski",
+            license = "Apache-2.0",
+            quantization = "Q4_K_M",
+            architecture = "llama",
+            parameters = "1.7B",
+            ramRequiredBytes = null,
+            fileSizeBytes = realSizeBytes,
+            downloadUrl = directUrl,
+            expectedSha256 = realSha256,
+            expectedMd5 = null,
+            description = "Curated Hugging Face GGUF model (SmolLM2 1.7B Instruct Q4_K_M)",
+            tags = listOf("gguf", "llama", "text-generation", "license:apache-2.0"),
+            isEmbeddingModel = false,
+            isFeatured = true,
+            approximateSizeLabel = "Approx. 1.06 GB"
+        )
+    }
+
+    private fun canonicalDedupKey(draft: CandidateDraft): String {
+        val repo = draft.repoId?.trim()?.lowercase(Locale.US)
+        return if (!repo.isNullOrBlank()) {
+            "repo:$repo/${draft.fileName.lowercase(Locale.US)}"
+        } else {
+            "url:${draft.downloadUrl.substringBefore('?').lowercase(Locale.US)}"
+        }
+    }
+
+    companion object {
+        const val FEATURED_SMOLLM2_REPO_ID = "bartowski/SmolLM2-1.7B-Instruct-GGUF"
+        const val FEATURED_SMOLLM2_FILENAME = "SmolLM2-1.7B-Instruct-Q4_K_M.gguf"
+        const val FEATURED_SMOLLM2_URL =
+            "https://huggingface.co/bartowski/SmolLM2-1.7B-Instruct-GGUF/resolve/main/SmolLM2-1.7B-Instruct-Q4_K_M.gguf?download=true"
     }
 
     private suspend fun fetchHuggingFaceCandidates(
@@ -511,7 +588,9 @@ class ModelCatalogueRepository(
                             expectedSha256 = resolvedSha256,
                             expectedMd5 = draft.expectedMd5,
                             description = draft.description,
-                            verification = verification
+                            verification = verification,
+                            isFeatured = draft.isFeatured,
+                            approximateSizeLabel = draft.approximateSizeLabel
                         )
                     }
                 }

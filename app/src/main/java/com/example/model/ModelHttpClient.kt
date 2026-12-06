@@ -121,10 +121,13 @@ class HttpUrlConnectionModelHttpClient(
                 headAcceptsRanges = headConn.getHeaderField("Accept-Ranges")
                     ?.contains("bytes", ignoreCase = true) == true
                 val cl = headConn.contentLengthLong
+                val linkedSize = headConn.getHeaderField("X-Linked-Size")?.trim()?.toLongOrNull()
                 if (cl > 0L) {
                     headLength = cl
+                } else if (linkedSize != null && linkedSize > 0L) {
+                    headLength = linkedSize
                 }
-                if (headCode in 400..599 && headCode != 405 && headCode != 501) {
+                if (headCode == 404 || headCode == 410 || headCode == 451) {
                     return@withContext BinaryProbeResult(
                         isReachable = false,
                         statusCode = headCode,

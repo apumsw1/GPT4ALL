@@ -61,7 +61,9 @@ data class CatalogueModel(
     val expectedSha256: String?,
     val expectedMd5: String?,
     val description: String?,
-    val verification: CatalogueVerification
+    val verification: CatalogueVerification,
+    val isFeatured: Boolean = false,
+    val approximateSizeLabel: String? = null
 )
 
 sealed interface DownloadTaskState {
@@ -103,7 +105,8 @@ sealed interface CatalogueUiState {
     data object Loading : CatalogueUiState
     data class Loaded(
         val models: List<CatalogueModel>,
-        val filteredOutCount: Int = 0
+        val filteredOutCount: Int = 0,
+        val sourceWarnings: List<String> = emptyList()
     ) : CatalogueUiState
     data class Error(val message: String) : CatalogueUiState
 }

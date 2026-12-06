@@ -466,6 +466,13 @@ private fun CatalogueTabContent(
         }
 
         is CatalogueUiState.Loaded -> {
+            if (catalogueState.sourceWarnings.isNotEmpty()) {
+                Text(
+                    text = catalogueState.sourceWarnings.joinToString(" • "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary
+                )
+            }
             if (catalogueState.filteredOutCount > 0) {
                 Text(
                     text = "${catalogueState.models.size} verified downloadable • ${catalogueState.filteredOutCount} unverified/incompatible hidden",
@@ -532,7 +539,11 @@ private fun CatalogueModelCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = model.source.badgeLabel,
+                    text = if (model.isFeatured) {
+                        "Featured • ${model.source.badgeLabel}"
+                    } else {
+                        model.source.badgeLabel
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -560,12 +571,20 @@ private fun CatalogueModelCard(
                 overflow = TextOverflow.Ellipsis
             )
 
+            val sizeDisplay = when {
+                model.fileSizeBytes > 0L && model.approximateSizeLabel != null ->
+                    "${formatBytes(model.fileSizeBytes)} (${model.approximateSizeLabel})"
+                model.fileSizeBytes > 0L -> formatBytes(model.fileSizeBytes)
+                model.approximateSizeLabel != null -> model.approximateSizeLabel
+                else -> "Verified size"
+            }
+
             val metaLine = buildList {
                 add(model.fileFormat)
-                add(formatBytes(model.fileSizeBytes))
                 model.quantization?.let { add(it) }
+                add(sizeDisplay)
                 model.architecture?.let { add(it) }
-            }.joinToString(" • ")
+            }.joinToString(" | ")
 
             Text(
                 text = metaLine,
@@ -573,7 +592,12 @@ private fun CatalogueModelCard(
             )
 
             Text(
-                text = "Publisher: ${model.publisher} • License: ${model.license}",
+                text = "Publisher: ${model.publisher}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "License: ${model.license}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -702,7 +726,9 @@ private fun CatalogueModelCard(
                     if (existingLocal != null) {
                         Button(
                             onClick = onLoadLocalClick,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("load_downloaded_model_button_${model.fileName}")
                         ) {
                             Text("Load Model")
                         }
@@ -713,9 +739,11 @@ private fun CatalogueModelCard(
                     if (existingLocal != null) {
                         Button(
                             onClick = onLoadLocalClick,
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("load_downloaded_model_button_${model.fileName}")
                         ) {
-                            Text("Downloaded • Load Model")
+                            Text("Load Model")
                         }
                     } else if (model.verification.isVerified) {
                         Button(
@@ -724,7 +752,7 @@ private fun CatalogueModelCard(
                                 .fillMaxWidth()
                                 .testTag("download_model_button_${model.fileName}")
                         ) {
-                            Text("Download (${formatBytes(model.fileSizeBytes)})")
+                            Text("Download Model")
                         }
                     }
                 }
