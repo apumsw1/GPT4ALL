@@ -1,1 +1,0 @@
-/app/applet/app/build/intermediates/cxx/Debug/w4b6nst6/obj/arm64-v8a
