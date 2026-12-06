@@ -99,9 +99,14 @@ fun MainChatScreen(viewModel: ChatViewModel = viewModel()) {
     val deviceMemory by viewModel.deviceMemory.collectAsStateWithLifecycle()
     val generationConfig by viewModel.generationConfig.collectAsStateWithLifecycle()
     val systemInstruction by viewModel.systemInstruction.collectAsStateWithLifecycle()
+    val catalogueState by viewModel.catalogueState.collectAsStateWithLifecycle()
+    val catalogueSourceFilter by viewModel.catalogueSourceFilter.collectAsStateWithLifecycle()
+    val catalogueSearchQuery by viewModel.catalogueSearchQuery.collectAsStateWithLifecycle()
+    val downloadStates by viewModel.downloadStates.collectAsStateWithLifecycle()
 
     var inputText by remember { mutableStateOf("") }
     var showModelsDialog by remember { mutableStateOf(false) }
+    var modelsDialogInitialTab by remember { mutableIntStateOf(0) }
     var showSettingsDialog by remember { mutableStateOf(false) }
 
     val modelPickerLauncher = rememberLauncherForActivityResult(
@@ -135,7 +140,10 @@ fun MainChatScreen(viewModel: ChatViewModel = viewModel()) {
                 },
                 actions = {
                     TextButton(
-                        onClick = { showModelsDialog = true },
+                        onClick = {
+                            modelsDialogInitialTab = 0
+                            showModelsDialog = true
+                        },
                         modifier = Modifier.testTag("models_button")
                     ) {
                         Text(if (hasLoadedModel) "Models" else "Load GGUF")
@@ -308,7 +316,14 @@ fun MainChatScreen(viewModel: ChatViewModel = viewModel()) {
                             loadedModel = loadedModel,
                             importedCount = importedModels.size,
                             onImportClick = { modelPickerLauncher.launch(arrayOf("*/*")) },
-                            onManageModelsClick = { showModelsDialog = true },
+                            onManageModelsClick = {
+                                modelsDialogInitialTab = 0
+                                showModelsDialog = true
+                            },
+                            onDownloadCatalogueClick = {
+                                modelsDialogInitialTab = 1
+                                showModelsDialog = true
+                            },
                             formatBytes = { Formatter.formatShortFileSize(context, it) }
                         )
                     }
@@ -356,7 +371,8 @@ fun MainChatScreen(viewModel: ChatViewModel = viewModel()) {
     }
 
     if (showModelsDialog) {
-        ModelManagerDialog(
+        ModelHubDialog(
+            initialTab = modelsDialogInitialTab,
             models = importedModels,
             loadedModel = loadedModel,
             engineStatus = engineStatus,
@@ -364,10 +380,22 @@ fun MainChatScreen(viewModel: ChatViewModel = viewModel()) {
             deviceMemory = deviceMemory,
             isImporting = isImporting,
             importProgress = importProgress,
+            catalogueState = catalogueState,
+            catalogueSourceFilter = catalogueSourceFilter,
+            catalogueSearchQuery = catalogueSearchQuery,
+            downloadStates = downloadStates,
             onImportClick = { modelPickerLauncher.launch(arrayOf("*/*")) },
             onLoadClick = { viewModel.loadModel(it) },
             onUnloadClick = { viewModel.unloadModel() },
             onDeleteClick = { viewModel.deleteModel(it) },
+            onSelectCatalogueSource = { viewModel.selectCatalogueSource(it) },
+            onCatalogueSearchQueryChange = { viewModel.updateCatalogueSearchQuery(it) },
+            onRefreshCatalogue = { viewModel.refreshCatalogue() },
+            onDownloadClick = { viewModel.downloadCatalogueModel(it) },
+            onPauseDownloadClick = { viewModel.pauseDownload(it) },
+            onResumeDownloadClick = { viewModel.resumeDownload(it) },
+            onRetryDownloadClick = { viewModel.retryDownload(it) },
+            onCancelDownloadClick = { viewModel.cancelDownload(it) },
             onDismiss = { showModelsDialog = false },
             formatBytes = { Formatter.formatShortFileSize(context, it) }
         )
@@ -421,6 +449,7 @@ private fun OfflineStatusCard(
     importedCount: Int,
     onImportClick: () -> Unit,
     onManageModelsClick: () -> Unit,
+    onDownloadCatalogueClick: () -> Unit,
     formatBytes: (Long) -> String
 ) {
     Card(
@@ -477,18 +506,24 @@ private fun OfflineStatusCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Button(
+                    onClick = onDownloadCatalogueClick,
+                    modifier = Modifier.testTag("open_catalogue_empty_button")
+                ) {
+                    Text("Download GGUF")
+                }
+                OutlinedButton(
                     onClick = onImportClick,
                     modifier = Modifier.testTag("import_gguf_empty_button")
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Import .gguf")
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Import")
                 }
                 OutlinedButton(
                     onClick = onManageModelsClick,
                     modifier = Modifier.testTag("manage_models_empty_button")
                 ) {
-                    Text("Models ($importedCount)")
+                    Text("Local ($importedCount)")
                 }
             }
         }
@@ -536,180 +571,6 @@ fun ChatBubble(message: ChatMessage) {
     }
 }
 
-@Composable
-fun ModelManagerDialog(
-    models: List<ImportedModel>,
-    loadedModel: ImportedModel?,
-    engineStatus: EngineStatus,
-    engineVersion: String,
-    deviceMemory: DeviceMemoryInfo,
-    isImporting: Boolean,
-    importProgress: Float?,
-    onImportClick: () -> Unit,
-    onLoadClick: (ImportedModel) -> Unit,
-    onUnloadClick: () -> Unit,
-    onDeleteClick: (ImportedModel) -> Unit,
-    onDismiss: () -> Unit,
-    formatBytes: (Long) -> String
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        modifier = Modifier.testTag("model_manager_dialog"),
-        title = { Text("Local GGUF Models") },
-        text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-            ) {
-                Text(
-                    text = engineVersion,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                if (deviceMemory.totalRamBytes > 0L) {
-                    Text(
-                        text = "RAM: ${formatBytes(deviceMemory.availableRamBytes)} free / ${formatBytes(deviceMemory.totalRamBytes)} total",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                Button(
-                    onClick = onImportClick,
-                    enabled = !isImporting,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("import_gguf_button")
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (isImporting) "Importing GGUF..." else "Import .gguf Model")
-                }
-
-                if (isImporting) {
-                    if (importProgress != null) {
-                        LinearProgressIndicator(
-                            progress = { importProgress },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Text(
-                            text = "Copying into app storage: ${(importProgress * 100).roundToInt()}%",
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    } else {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-                }
-
-                HorizontalDivider()
-
-                if (models.isEmpty()) {
-                    Text(
-                        text = "No GGUF models imported yet. Tap 'Import .gguf Model' to choose a .gguf file via Android Storage Access Framework.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    models.forEach { model ->
-                        val isLoaded = loadedModel?.filePath == model.filePath
-                        val isLoadingThis = engineStatus is EngineStatus.ModelLoading &&
-                            engineStatus.modelName == model.fileName
-                        Card(
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (isLoaded) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                }
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = model.fileName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                val metaParts = buildList {
-                                    add(formatBytes(model.sizeBytes))
-                                    model.architecture?.let { add(it) }
-                                    model.quantization?.let { add(it) }
-                                    model.maxContextLength?.let { add("max ctx $it") }
-                                }
-                                Text(
-                                    text = metaParts.joinToString(" • "),
-                                    style = MaterialTheme.typography.bodySmall
-                                )
-                                Text(
-                                    text = when {
-                                        !model.isValidGguf -> "Invalid: ${model.errorReason ?: "bad GGUF"}"
-                                        isLoadingThis -> "Status: Loading..."
-                                        isLoaded -> "Status: Loaded"
-                                        else -> "Status: Ready to load"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (!model.isValidGguf) {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    }
-                                )
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    if (isLoaded) {
-                                        OutlinedButton(
-                                            onClick = onUnloadClick,
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            Text("Unload")
-                                        }
-                                    } else {
-                                        Button(
-                                            onClick = { onLoadClick(model) },
-                                            enabled = model.isValidGguf && engineStatus !is EngineStatus.ModelLoading,
-                                            modifier = Modifier.weight(1f)
-                                        ) {
-                                            if (isLoadingThis) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(16.dp),
-                                                    strokeWidth = 2.dp
-                                                )
-                                            } else {
-                                                Text("Load")
-                                            }
-                                        }
-                                    }
-                                    OutlinedButton(
-                                        onClick = { onDeleteClick(model) },
-                                        colors = ButtonDefaults.outlinedButtonColors(
-                                            contentColor = MaterialTheme.colorScheme.error
-                                        )
-                                    ) {
-                                        Text("Delete")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close")
-            }
-        }
-    )
-}
 
 @Composable
 fun SettingsDialog(

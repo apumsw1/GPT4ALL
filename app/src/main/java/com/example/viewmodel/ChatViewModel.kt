@@ -8,10 +8,18 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.chat.ChatPromptFormatter
+import com.example.model.CatalogueModel
+import com.example.model.CatalogueSourceFilter
+import com.example.model.CatalogueUiState
 import com.example.model.DeviceMemoryInfo
+import com.example.model.DownloadTaskState
 import com.example.model.EngineStatus
 import com.example.model.GgufModelManager
+import com.example.model.HttpUrlConnectionModelHttpClient
 import com.example.model.ImportedModel
+import com.example.model.ModelCatalogueRepository
+import com.example.model.ModelHttpClient
+import com.example.model.ResumableModelDownloader
 import com.example.nativebridge.GenerationConfig
 import com.example.nativebridge.Gpt4AllLocalEngine
 import com.example.nativebridge.LocalLlmEngine
@@ -46,14 +54,18 @@ sealed interface ChatUiState {
 class ChatViewModel(
     application: Application,
     private val engine: LocalLlmEngine,
-    private val modelManager: GgufModelManager
+    private val modelManager: GgufModelManager,
+    private val catalogueRepository: ModelCatalogueRepository = ModelCatalogueRepository(),
+    httpClient: ModelHttpClient = HttpUrlConnectionModelHttpClient()
 ) : AndroidViewModel(application) {
 
     @Suppress("unused")
     constructor(application: Application) : this(
         application = application,
         engine = Gpt4AllLocalEngine(),
-        modelManager = GgufModelManager(application)
+        modelManager = GgufModelManager(application),
+        catalogueRepository = ModelCatalogueRepository(),
+        httpClient = HttpUrlConnectionModelHttpClient()
     )
 
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
@@ -97,9 +109,30 @@ class ChatViewModel(
     )
     val systemInstruction: StateFlow<String> = _systemInstruction.asStateFlow()
 
+    private val _catalogueState = MutableStateFlow<CatalogueUiState>(CatalogueUiState.Idle)
+    val catalogueState: StateFlow<CatalogueUiState> = _catalogueState.asStateFlow()
+
+    private val _catalogueSourceFilter = MutableStateFlow(CatalogueSourceFilter.PRIMARY_HUGGING_FACE)
+    val catalogueSourceFilter: StateFlow<CatalogueSourceFilter> = _catalogueSourceFilter.asStateFlow()
+
+    private val _catalogueSearchQuery = MutableStateFlow("")
+    val catalogueSearchQuery: StateFlow<String> = _catalogueSearchQuery.asStateFlow()
+
+    private val downloader = ResumableModelDownloader(
+        modelsDirectory = modelManager.modelsDirectory,
+        httpClient = httpClient,
+        scope = viewModelScope,
+        onModelReady = { _, _ ->
+            _importedModels.value = modelManager.listModels()
+        }
+    )
+
+    val downloadStates: StateFlow<Map<String, DownloadTaskState>> = downloader.downloadStates
+
     private var loadJob: Job? = null
     private var generationJob: Job? = null
     private var importJob: Job? = null
+    private var catalogueJob: Job? = null
 
     init {
         initializeEngineAndModels()
@@ -423,11 +456,68 @@ class ChatViewModel(
         }
     }
 
+    fun selectCatalogueSource(filter: CatalogueSourceFilter) {
+        _catalogueSourceFilter.value = filter
+        refreshCatalogue()
+    }
+
+    fun updateCatalogueSearchQuery(query: String) {
+        _catalogueSearchQuery.value = query
+    }
+
+    fun refreshCatalogue() {
+        catalogueJob?.cancel()
+        catalogueJob = viewModelScope.launch {
+            refreshDeviceMemory()
+            _catalogueState.value = CatalogueUiState.Loading
+            val result = catalogueRepository.fetchCatalogue(
+                sourceFilter = _catalogueSourceFilter.value,
+                searchQuery = _catalogueSearchQuery.value,
+                deviceTotalRamBytes = _deviceMemory.value.totalRamBytes
+            )
+            result.fold(
+                onSuccess = { fetch ->
+                    _catalogueState.value = CatalogueUiState.Loaded(
+                        models = fetch.verifiedModels,
+                        filteredOutCount = fetch.rejectedCount
+                    )
+                },
+                onFailure = { err ->
+                    _catalogueState.value = CatalogueUiState.Error(
+                        err.message ?: "Unable to fetch verified model catalogue."
+                    )
+                }
+            )
+        }
+    }
+
+    fun downloadCatalogueModel(model: CatalogueModel) {
+        downloader.startOrResume(model)
+    }
+
+    fun pauseDownload(modelId: String) {
+        downloader.pause(modelId)
+    }
+
+    fun resumeDownload(model: CatalogueModel) {
+        downloader.resume(model)
+    }
+
+    fun retryDownload(model: CatalogueModel) {
+        downloader.retry(model)
+    }
+
+    fun cancelDownload(model: CatalogueModel) {
+        downloader.cancel(model.id, model.fileName)
+    }
+
     override fun onCleared() {
         super.onCleared()
         loadJob?.cancel()
         generationJob?.cancel()
         importJob?.cancel()
+        catalogueJob?.cancel()
+        downloader.cancelAll()
         engine.stopGeneration()
         engine.close()
     }
