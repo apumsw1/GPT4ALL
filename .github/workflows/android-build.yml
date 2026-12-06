@@ -49,14 +49,10 @@ jobs:
           ./gradlew --version
 
       - name: Build Debug APK
-        run: |
-          ./gradlew --no-daemon clean assembleDebug \
-            -x processDebugGoogleServices
+        run: ./gradlew --no-daemon clean assembleDebug
 
       - name: Verify APK
-        run: |
-          find app/build/outputs/apk/debug \
-            -name "*.apk" -type f
+        run: find app/build/outputs/apk/debug -name "*.apk" -type f
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
